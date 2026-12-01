@@ -1,0 +1,165 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AS PORTAS — Terror em primeira pessoa</title>
+<style>
+  *{box-sizing:border-box} html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#050608;color:#eee;font-family:Consolas,monospace}
+  #game{position:fixed;inset:0;background:#080a0d}
+  canvas{display:block;width:100%;height:100%;image-rendering:pixelated}
+  #hud{position:absolute;inset:0;pointer-events:none;text-shadow:2px 2px #000}
+  #top{position:absolute;top:16px;left:18px;font-size:14px;line-height:1.6;color:#d7d7d7}
+  #objective{position:absolute;top:16px;right:18px;text-align:right;font-size:13px;color:#c9c9c9;max-width:270px}
+  #cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:22px;color:#eee}
+  #hint{position:absolute;bottom:11%;left:50%;transform:translateX(-50%);font-size:14px;text-align:center;color:#fff;background:#0009;padding:10px 16px;border:1px solid #7778;max-width:85vw}
+  #toast{position:absolute;top:25%;left:50%;transform:translateX(-50%);font-size:17px;color:#fff;text-align:center;background:#120d0ddd;padding:14px 18px;max-width:80vw;display:none;border:1px solid #8c3333}
+  #overlay{position:absolute;inset:0;background:radial-gradient(ellipse,#17191d 0%,#050608 75%);display:flex;align-items:center;justify-content:center;text-align:center;padding:24px}
+  .panel{max-width:650px;background:#090b0eee;border:1px solid #555;padding:30px 34px;box-shadow:0 0 45px #000}
+  h1{font-size:clamp(32px,7vw,62px);letter-spacing:7px;color:#b52d35;margin:0 0 12px}
+  p{line-height:1.65;color:#ccc}
+  button{font: bold 15px Consolas,monospace;background:#641d25;color:#fff;border:1px solid #b85a60;padding:13px 22px;cursor:pointer}
+  button:hover{background:#982d37}
+  #quiz{position:absolute;inset:0;background:#000b;display:none;align-items:center;justify-content:center;pointer-events:auto}
+  #quiz .panel{width:min(540px,92vw)}
+  #answers{display:grid;gap:9px;margin-top:18px}
+  #answers button{background:#24272c;border-color:#777;text-align:left}
+  #answers button:hover{background:#454b54}
+  #minimap{position:absolute;right:18px;bottom:18px;width:170px;height:170px;background:#05070ddd;border:1px solid #aaa8;display:none;image-rendering:pixelated;pointer-events:none}\n  #mobile{position:absolute;bottom:18px;left:15px;display:none;gap:8px;pointer-events:auto}
+  #mobile button{padding:13px;background:#222b;border-color:#9999}
+  @media(max-width:700px){#mobile{display:grid;grid-template-columns:repeat(3,48px)}#objective{font-size:11px;max-width:170px}#top{font-size:11px}}
+</style>
+</head>
+<body>
+<div id="game">
+<canvas id="screen"></canvas>
+<div id="hud">
+  <div id="top">AS PORTAS<br><span id="status">NOITE 01 · ESCOLA ABANDONADA</span></div>
+  <div id="objective">ENCONTRE A SAÍDA<br>Resolva o enigma e escolha a porta certa.</div>
+  <div id="cross">+</div>
+  <div id="hint">Clique em INICIAR. Use WASD para andar, mouse para olhar em todas as direções e M para abrir/fechar o mapa.</div>
+  <div id="toast"></div>\n  <canvas id="minimap" width="170" height="170"></canvas>
+</div>
+<div id="overlay">
+ <div class="panel">
+  <h1>AS PORTAS</h1>
+  <p>Você acordou sozinho em uma escola depois da meia-noite. Há três portas à sua frente. Uma leva adiante. As outras podem chamar a atenção de alguém que está caçando você.</p>
+  <p><b>CONTROLES</b><br>WASD: andar · Mouse: olhar para os lados e para cima/baixo · E: examinar porta · M: mapa · ESC: soltar o mouse</p>
+  <p>Encontre pistas no corredor, resolva os enigmas e atravesse cinco alas para escapar.</p>
+  <button id="start">INICIAR JOGO</button>
+ </div>
+</div>
+<div id="quiz"><div class="panel"><h2 id="qtitle">ENIGMA</h2><p id="qtext"></p><div id="answers"></div></div></div>
+<div id="mobile">
+ <button data-move="forward">▲</button><button data-move="left">◀</button><button data-move="back">▼</button><button data-move="right">▶</button>
+</div>
+</div>
+<script>
+(()=>{
+const canvas=document.getElementById('screen'),ctx=canvas.getContext('2d');
+const overlay=document.getElementById('overlay'),start=document.getElementById('start'),hint=document.getElementById('hint'),toast=document.getElementById('toast'),quiz=document.getElementById('quiz');
+const status=document.getElementById('status'),objective=document.getElementById('objective');
+let W=innerWidth,H=innerHeight,keys={},running=false,locked=false,last=0,toastTimer=0,stage=0,monster=0,gameOver=false,won=false,cameraPitch=0,mapVisible=false;
+const mapW=13,mapH=13;
+let map=[],doors=[],player={x:6.5,y:10.5,a:-Math.PI/2},depth=[];
+const puzzles=[
+ {name:'A BIBLIOTECA',clue:'“Tenho páginas, mas não sou jornal. Guardo histórias em silêncio. Onde estou?”',answers:['Biblioteca','Cozinha','Enfermaria'],correct:0},
+ {name:'O PÁTIO',clue:'“Não tenho teto, mas pertenço à escola. Quando chove, fico vazio.”',answers:['Laboratório','Pátio','Diretoria'],correct:1},
+ {name:'O RELÓGIO',clue:'“Tenho ponteiros, mas não costuro. Mostro algo que nunca para.”',answers:['Relógio','Espelho','Armário'],correct:0},
+ {name:'A ENFERMARIA',clue:'“Aqui se procura repouso quando alguém não está bem.”',answers:['Auditório','Enfermaria','Biblioteca'],correct:1},
+ {name:'A SAÍDA',clue:'“Sou o último limite entre você e a rua. Não sou janela.”',answers:['Portão','Porão','Palco'],correct:0}
+];
+function resize(){W=canvas.width=innerWidth;H=canvas.height=innerHeight}addEventListener('resize',resize);resize();
+function build(){
+ map=Array.from({length:mapH},(_,y)=>Array.from({length:mapW},(_,x)=>(x===0||y===0||x===mapW-1||y===mapH-1)?1:0));
+ // corredor principal e pequenas salas laterais
+ for(let y=1;y<12;y++){map[y][3]=1;map[y][9]=1;}
+ for(let x=3;x<=9;x++){map[2][x]=1;map[6][x]=1;map[10][x]=1;}
+ // openings / door positions
+ [[3,4],[9,4],[3,8],[9,8],[6,2],[6,6],[6,10]].forEach(([x,y])=>map[y][x]=0);
+ // furniture blocks
+ [[2,3],[10,3],[2,9],[10,9],[5,4],[7,8]].forEach(([x,y])=>map[y][x]=1);
+ doors=[
+  {x:4.5,y:4.5,a:0,label:'PORTA 1',side:0},
+  {x:8.5,y:4.5,a:0,label:'PORTA 2',side:1},
+  {x:4.5,y:8.5,a:0,label:'PORTA 3',side:2}
+ ];
+}
+build();
+function wall(x,y){let ix=Math.floor(x),iy=Math.floor(y);return ix<0||iy<0||ix>=mapW||iy>=mapH||map[iy][ix]===1}
+function move(dx,dy){let nx=player.x+dx,ny=player.y+dy;if(!wall(nx,player.y))player.x=nx;if(!wall(player.x,ny))player.y=ny;}
+function say(t,d=2600){toast.textContent=t;toast.style.display='block';toastTimer=performance.now()+d}
+function nearestDoor(){
+ let best=null,bd=2.2;
+ for(const d of doors){let dx=d.x-player.x,dy=d.y-player.y,dist=Math.hypot(dx,dy),ang=Math.atan2(dy,dx)-player.a;ang=Math.atan2(Math.sin(ang),Math.cos(ang));if(dist<bd&&Math.abs(ang)<.42){bd=dist;best=d;}}
+ return best;
+}
+function openDoor(){
+ if(gameOver||won||quiz.style.display==='flex')return;
+ const d=nearestDoor();
+ if(!d){say('Aproxime-se de uma porta e olhe diretamente para ela.');return;}
+ if(d.side===stage){showPuzzle();return;}
+ monster=Math.min(1,monster+.28);say('PORTA ERRADA! Você ouviu passos vindo do corredor...',2200);
+ setTimeout(()=>{if(!gameOver&&!won){monster=Math.min(1,monster+.25);say('ELE ESTÁ MAIS PERTO. Encontre a porta correta!',2200)}},1300);
+}
+function showPuzzle(){
+ const p=puzzles[stage];document.getElementById('qtitle').textContent=p.name;document.getElementById('qtext').textContent=p.clue;
+ const box=document.getElementById('answers');box.innerHTML='';
+ p.answers.forEach((a,i)=>{let b=document.createElement('button');b.textContent=(i+1)+'. '+a;b.onclick=()=>{quiz.style.display='none';if(i===p.correct){stage++;monster=Math.max(0,monster-.16);status.textContent=`ALA ${stage+1} · A ESCOLA NÃO ESTÁ VAZIA`;objective.innerHTML='PROGRESSO: '+stage+'/5<br>Continue procurando a próxima porta.';say('CORRETO. A fechadura cedeu. Continue!',2200);if(stage>=5){won=true;say('VOCÊ ESCAPOU DA ESCOLA!',5000);hint.textContent='FIM — Você encontrou a saída. Atualize a página para jogar novamente.';objective.textContent='FUGA CONCLUÍDA';}}else{monster=Math.min(1,monster+.38);say('RESPOSTA ERRADA. Um ruído ecoa atrás de você...',2400)}};box.appendChild(b)});
+ quiz.style.display='flex';
+}
+function endGame(){gameOver=true;overlay.style.display='flex';overlay.querySelector('h1').textContent='ELE TE ALCANÇOU';overlay.querySelector('p').innerHTML='A escola ficou em silêncio novamente.<br>Você pode tentar outra vez.';overlay.querySelectorAll('p')[1].style.display='none';overlay.querySelectorAll('p')[2].style.display='none';start.textContent='TENTAR NOVAMENTE';}
+function cast(){
+ const fov=Math.PI/3,cols=Math.ceil(W/3),strip=W/cols;depth=[];
+ for(let i=0;i<cols;i++){
+  let cam=(i/cols-.5)*fov,ang=player.a+cam,dist=0,hit=0,side=0;
+  while(dist<18){dist+=.025;let x=player.x+Math.cos(ang)*dist,y=player.y+Math.sin(ang)*dist;if(wall(x,y)){hit=1;side=(Math.floor(x)!==Math.floor(x-Math.cos(ang)*.025))?0:1;break;}}
+  let corrected=dist*Math.cos(cam);depth[i]=corrected;
+  let horizon=H/2+cameraPitch;let h=Math.min(H*2,H/(corrected*.78)),top=horizon-h/2;
+  let shade=Math.max(18,145-corrected*13-(side?22:0));
+  ctx.fillStyle=`rgb(${shade*.62},${shade*.68},${shade*.75})`;ctx.fillRect(i*strip,top,strip+1,h);
+  // subtle brick lines
+  ctx.fillStyle='rgba(0,0,0,.18)';for(let yy=top;yy<top+h;yy+=Math.max(8,h/9))ctx.fillRect(i*strip,yy,strip+1,1);
+ }
+}
+function draw(){
+ // ceiling and floor
+ let g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#080b12');g.addColorStop(.48,'#25272a');g.addColorStop(.5,'#161719');g.addColorStop(1,'#030405');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ cast();
+ // doors as sprites, depth-tested
+ doors.forEach((d,i)=>{let dx=d.x-player.x,dy=d.y-player.y,dist=Math.hypot(dx,dy),ang=Math.atan2(dy,dx)-player.a;ang=Math.atan2(Math.sin(ang),Math.cos(ang));if(Math.abs(ang)>.8||dist<.1)return;let sx=W/2+Math.tan(ang)/(Math.tan(Math.PI/6))*W/2;let size=Math.min(H*.95,H/(dist*.9));let horizon=H/2+cameraPitch;let x=sx-size*.27,y=horizon-size*.43,col=i===stage?'#68443a':'#342e32';let z=Math.floor(sx/3);if(z>=0&&z<depth.length&&dist>depth[z]+.25)return;
+ ctx.fillStyle='#171719';ctx.fillRect(x-4,y-5,size*.56,size*.9);ctx.fillStyle=col;ctx.fillRect(x,y,size*.5,size*.88);ctx.fillStyle='#9b7652';ctx.fillRect(x+size*.41,y+size*.42,size*.035,size*.035);ctx.fillStyle='#b9a68b';ctx.font=`${Math.max(9,size*.075)}px Consolas`;ctx.textAlign='center';ctx.fillText('?',x+size*.25,y+size*.13);
+ });
+ // monster silhouette approaches in center as threat rises
+ if(monster>.12&&!won){let alpha=Math.min(.92,(monster-.1)*1.15);let scale=.45+monster*.75;ctx.save();ctx.globalAlpha=alpha;let mw=H*.22*scale,mh=H*.66*scale,mx=W/2-mw/2,my=(H/2+cameraPitch)-mh*.48;ctx.fillStyle='#09090b';ctx.beginPath();ctx.ellipse(W/2,my+mh*.17,mw*.25,mh*.16,0,0,Math.PI*2);ctx.fill();ctx.fillRect(mx+mw*.2,my+mh*.22,mw*.6,mh*.65);ctx.fillStyle='#9e1e29';ctx.fillRect(W/2-mw*.12,my+mh*.14,mw*.07,mh*.025);ctx.fillRect(W/2+mw*.05,my+mh*.14,mw*.07,mh*.025);ctx.restore();}
+ // vignette
+ let vg=ctx.createRadialGradient(W/2,H/2,H*.12,W/2,H/2,H*.75);vg.addColorStop(0,'transparent');vg.addColorStop(1,'rgba(0,0,0,.78)');ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);
+ // flashlight flicker
+ if(Math.random()<.012){ctx.fillStyle='rgba(0,0,0,.28)';ctx.fillRect(0,0,W,H)}
+}
+function loop(t){
+ if(!running)return;let dt=Math.min(.05,(t-last)/1000||0);last=t;
+ if(!gameOver&&!won&&quiz.style.display!=='flex'){
+  let speed=2.35*dt*(keys.shift?1.45:1);
+  if(keys.w||keys.forward)move(Math.cos(player.a)*speed,Math.sin(player.a)*speed);
+  if(keys.s||keys.back)move(-Math.cos(player.a)*speed,-Math.sin(player.a)*speed);
+  if(keys.a)move(Math.cos(player.a-Math.PI/2)*speed,Math.sin(player.a-Math.PI/2)*speed);
+  if(keys.d)move(Math.cos(player.a+Math.PI/2)*speed,Math.sin(player.a+Math.PI/2)*speed);
+  if(monster>0){monster=Math.max(0,monster-dt*.012);if(monster>.92){endGame();}}
+  let d=nearestDoor();hint.textContent=d?'Pressione E para examinar esta porta.':'WASD para andar · Mouse para olhar para cima/baixo e lados · E porta · M mapa.';
+ }
+ if(toastTimer&&t>toastTimer)toast.style.display='none';
+ draw();requestAnimationFrame(loop);
+}
+function reset(){stage=0;monster=0;gameOver=false;won=false;player={x:6.5,y:10.5,a:-Math.PI/2};cameraPitch=0;mapVisible=false;status.textContent='NOITE 01 · ESCOLA ABANDONADA';objective.innerHTML='ENCONTRE A SAÍDA<br>Resolva o enigma e escolha a porta certa.';overlay.style.display='none';overlay.querySelector('h1').textContent='AS PORTAS';overlay.querySelectorAll('p')[0].innerHTML='Você acordou sozinho em uma escola depois da meia-noite. Há três portas à sua frente. Uma leva adiante. As outras podem chamar a atenção de alguém que está caçando você.';overlay.querySelectorAll('p')[1].style.display='block';overlay.querySelectorAll('p')[2].style.display='block';start.textContent='INICIAR JOGO';}
+start.onclick=()=>{reset();running=true;last=performance.now();canvas.requestPointerLock?.();requestAnimationFrame(loop)};
+document.addEventListener('keydown',e=>{let k=e.key.toLowerCase();keys[k]=true;if(k==='e')openDoor();if(k==='m')mapVisible=!mapVisible;if(e.key==='Escape')document.exitPointerLock?.();});
+document.addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===canvas);
+document.addEventListener('mousemove',e=>{if(locked&&running&&quiz.style.display!=='flex'){player.a+=e.movementX*.0025;cameraPitch=Math.max(-H*.22,Math.min(H*.22,cameraPitch+e.movementY*.85));}});
+canvas.addEventListener('click',()=>{if(running&&!locked&&quiz.style.display!=='flex')canvas.requestPointerLock?.()});
+document.querySelectorAll('#mobile button').forEach(b=>{let k=b.dataset.move;b.addEventListener('pointerdown',e=>{e.preventDefault();keys[k]=true});['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>keys[k]=false));});
+})();
+</script>
+</body></html>
